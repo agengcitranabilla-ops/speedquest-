@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Dashboard Bisection — Animasi Lengkap (Pink Theme)</title>
+
+  <!-- Plotly (untuk animasi & interaktif) -->
+  <script src="https://cdn.plot.ly/plotly-2.25.2.min.js"></script>
+
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <style>
+    /* --- Pink pastel dashboard theme --- */
+    body { font-family: "Segoe UI", Roboto, Arial; background:#ffe2f1; margin:0; padding:0 }
+    header { background:#d6336c; color:white; padding:18px 20px; font-size:20px; font-weight:700; text-align:center }
+    .container { width:94%; max-width:1100px; margin:22px auto; display:grid; grid-template-columns: 1fr 420px; gap:20px; }
+    .card { background:white; padding:16px; border-radius:12px; box-shadow: 0 6px 18px rgba(0,0,0,0.08); }
+    label{display:block; margin-top:8px; font-weight:600}
+    input[type=number], select { width:100%; padding:10px; margin-top:6px; border-radius:8px; border:1px solid #d0d7de; font-size:14px }
+    button { margin-top:12px; width:100%; padding:11px; background:#d6336c; color:white; border:none; border-radius:10px; cursor:pointer; font-weight:700 }
+    button:hover { background:#ad234f; }
+    #plots { grid-column: 1 / span 1; } 
+    #side { grid-column: 2 / span 1; display:flex; flex-direction:column; gap:16px }
+    pre { background:#f3e8ff; padding:12px; border-radius:8px; overflow:auto; max-height:360px }
+    .small { font-size:13px; color:#444 }
+    .card h3 { margin:0 0 8px 0; }
+    .factork { background:#fff0f6; padding:10px; border-radius:8px; border:1px solid #ffd6e8; }
+    @media(max-width:980px){ .container{ grid-template-columns:1fr; } #side{ order:2 } #plots{ order:1 } }
+  </style>
+</head>
+<body>
+<header>Dashboard Interaktif — Bisection (Kecepatan & Estimasi Spedometer)</header>
+
+<div class="container">
+  <!-- Plots area -->
+  <div id="plots" class="card">
+    <div id="plotlyDiv" style="height:620px;"></div>
+  </div>
+
+  <!-- Controls & info -->
+  <div id="side" class="card">
+    <div>
+      <h3>Input Perhitungan</h3>
+      <label>Jarak (km)</label>
+      <input id="jarak" type="number" min="0.1" step="0.1" value="27">
+
+      <label>Waktu tempuh (menit)</label>
+      <input id="waktu" type="number" min="1" step="0.1" value="45">
+
+      <label>Faktor k (opsional — kosongkan untuk otomatis)</label>
+      <input id="faktor" type="number" step="0.1" placeholder="Kosongkan = otomatis">
+
+      <label>Resolusi toleransi (akurasi perhitungan)</label>
+      <input id="tol" type="number" step="0.001" value="0.01">
+
+      <label>Iterasi maksimum</label>
+      <input id="maxiter" type="number" step="1" value="50">
+
+      <button id="btnRun">▶ Hitung & Tampilkan Animasi</button>
+    </div>
+
+    <div>
+      <h3>Keterangan Faktor k</h3>
+      <div class="factork">
+        <div><b>Faktor k (Estimasi Spedometer):</b></div>
+        <div>• Macet: <b>k = 1.1 – 1.3</b></div>
+        <div>• Normal: <b>k = 1.4 – 1.6</b></div>
+        <div>• Tol: <b>k = 1.6 – 2.0</b></div>
+      </div>
+    </div>
+
+    <div>
+      <h3>Keterangan Warna / Kondisi</h3>
+      <div class="small">
+        <div><b style="color:red">Merah</b> : Macet (v_avg &lt; 25 km/jam)</div>
+        <div><b style="color:gold">Kuning</b> : Normal (25 ≤ v_avg &lt; 50)</div>
+        <div><b style="color:green">Hijau</b> : Lancar / Tol (v_avg ≥ 50)</div>
+      </div>
+    </div>
+
+    <div>
+      <h3>Hasil Singkat</h3>
+      <pre id="hasil">Belum ada perhitungan.</pre>
+    </div>
+
+    <div>
+      <h3>Detail Iterasi</h3>
+      <pre id="iterasi">Belum ada iterasi.</pre>
+    </div>
+  </div>
+</div>
+
+<script>
+/*  Client-side JS implementation
+    - Metode bisection menghitung di browser
+    - Animasi menggunakan Plotly frames
+    - Titik c diganti dengan emoji motor 🏍️  (mode:'text')
+*/
+
+function bisectionSteps(jarak_km, waktu_menit, tol=0.01, max_iter=50) {
+  const waktu_jam = waktu_menit / 60;
+  const f = v => (jarak_km / v) - waktu_jam;
+  let a = 0.1, b = 200;
+  const steps = [];
+  for (let i=0; i<max_iter; i++) {
+    const c = (a + b) / 2;
+    steps.push({a: a, b: b, c: c});
+    if (Math.abs(f(c)) < tol) break;
+    if (f(a) * f(c) < 0) b = c; else a = c;
+  }
+  return steps;
+}
+
+function autoFaktorK(jarak, waktu) {
+  let v=jarak/(waktu/60);
+  if(v<25) return {k:1.2, warna:"red", label:"Macet", v};
+  if(v<50) return {k:1.5, warna:"gold", label:"Normal", v};
+  return {k:1.8, warna:"green", label:"Tol", v};
+}
+
+function buildAndPlot(steps, warna, jarak, waktu, faktor_final) {
+  const xs = steps.map((_,i)=>i+1);
+  const mids = steps.map(s=>s.c);
+  const a_vals = steps.map(s=>s.a);
+  const b_vals = steps.map(s=>s.b);
+  const maxV = Math.max(...mids) * 1.3;
+  const topY = maxV * 0.75;
+
+  // Frames
+  const frames = [];
+  const sliderSteps = [];
+  for (let i=0; i<xs.length; i++) {
+    const halfW = 0.4;
+    const segX = [ (i+1)-halfW, (i+1)+halfW ];
+    const segY = [ topY, topY ];
+
+    const frameData = [
+      // interval segment (top subplot)
+      { x: segX, y: segY, mode:'lines', line:{color: warna, width:12}, xaxis:'x', yaxis:'y', hoverinfo:'text', text:[`a=${a_vals[i].toFixed(4)} b=${b_vals[i].toFixed(4)}`] },
+
+      // motorcycle emoji as text marker for c (top subplot)
+      { x:[i+1], y:[mids[i]], mode:'text', text:["🏍️"], textfont:{size:26}, xaxis:'x', yaxis:'y', showlegend:false },
+
+      // v vs iter line (bottom subplot)
+      { x: xs.slice(0,i+1), y: mids.slice(0,i+1), mode:'lines+markers', line:{width:2, color:'#d6336c'}, marker:{size:6}, xaxis:'x2', yaxis:'y2' }
+    ];
+
+    frames.push({name: String(i+1), data: frameData});
+    sliderSteps.push({label: String(i+1), method:'animate', args:[[String(i+1)], {mode:'immediate', frame:{duration:0, redraw:true}, transition:{duration:0}}]});
+  }
+
+  const layout = {
+    grid: {rows:2, columns:1, pattern:'independent', roworder:'top to bottom'},
+    height: 620, margin: {l:60, r:30, t:60, b:60},
+    xaxis: {title: 'Iterasi', range: [0.5, xs.length + 0.5], domain: [0,1], anchor: 'y'},
+    yaxis: {title: 'Kecepatan (km/jam)', range: [0, maxV], domain: [0.55,1], anchor: 'x'},
+    xaxis2: {title: 'Iterasi', range: [0.5, xs.length + 0.5], domain: [0,1], anchor: 'y2'},
+    yaxis2: {title: 'Kecepatan (km/jam)', range: [0, maxV], domain: [0,0.45], anchor: 'x2'},
+    updatemenus: [{
+      type: 'buttons',
+      showactive: false,
+      x: 0.02, xanchor: 'left', y: 1.05, yanchor: 'top',
+      buttons: [
+        { label: 'Play', method: 'animate', args: [null, {fromcurrent:true, frame:{duration:600, redraw:true}, transition:{duration:200}}] },
+        { label: 'Pause', method: 'animate', args: [[null], {mode:'immediate', frame:{duration:0}, transition:{duration:0}}] }
+      ]
+    }],
+    sliders: [{ pad: {t: 40}, currentvalue: {prefix: 'Iterasi: '}, steps: sliderSteps }],
+    showlegend: true,
+    annotations: [
+      { text: `Jarak=${jarak} km`, xref:'paper', yref:'paper', x:0.99, xanchor:'right', y:1.08, showarrow:false, font:{size:12}},
+      { text: `Waktu=${waktu} menit`, xref:'paper', yref:'paper', x:0.99, xanchor:'right', y:1.02, showarrow:false, font:{size:12}}
+    ]
+  };
+
+  // initial: frame 1
+  const initSegX = [1-0.4, 1+0.4];
+  const data = [
+    { x: initSegX, y:[topY, topY], mode:'lines', line:{color:warna, width:12}, xaxis:'x', yaxis:'y', hoverinfo:'none' },
+    { x:[1], y:[mids[0]], mode:'text', text:['🏍️'], textfont:{size:26}, xaxis:'x', yaxis:'y', showlegend:false },
+    { x:[1], y:[mids[0]], mode:'lines+markers', line:{width:2, color:'#d6336c'}, marker:{size:6}, xaxis:'x2', yaxis:'y2', name:'v (mid)' }
+  ];
+
+  const config = {responsive:true};
+  Plotly.newPlot('plotlyDiv', data, layout, config).then(() => {
+    Plotly.addFrames('plotlyDiv', frames);
+  });
+
+  return Promise.resolve();
+}
+
+document.getElementById('btnRun').addEventListener('click', function() {
+  const jarak = parseFloat(document.getElementById('jarak').value) || 0.0;
+  const waktu = parseFloat(document.getElementById('waktu').value) || 1.0;
+  const tol = parseFloat(document.getElementById('tol').value) || 0.01;
+  const maxiter = parseInt(document.getElementById('maxiter').value) || 50;
+  const fk = document.getElementById('faktor').value;
+  const faktor_input = fk ? parseFloat(fk) : null;
+
+  const steps = bisectionSteps(jarak, waktu, tol, maxiter);
+  if (steps.length === 0) {
+    document.getElementById('hasil').innerText = 'Gagal menghitung: periksa input.';
+    return;
+  }
+
+  const v_avg = steps[steps.length-1].c;
+  const auto = autoFaktorK(jarak, waktu);
+  const faktor_final = (faktor_input !== null && !isNaN(faktor_input)) ? faktor_input : auto.k;
+  const v_spedo = v_avg * faktor_final;
+
+  let iterTxt = '';
+  for (let i=0;i<steps.length;i++){
+    iterTxt += `Iterasi ${i+1}: v = ${steps[i].c.toFixed(6)}   (a=${steps[i].a.toFixed(6)}, b=${steps[i].b.toFixed(6)})\n`;
+  }
+  document.getElementById('iterasi').innerText = iterTxt;
+
+  const hasilTxt = `Jumlah iterasi: ${steps.length}
+Kecepatan rata-rata: ${v_avg.toFixed(4)} km/jam
+Kondisi (deteksi otomatis): ${auto.k === 1.2 ? 'Macet' : (auto.k === 1.5 ? 'Normal' : 'Tol')}
+Faktor k otomatis: ${auto.k}
+Faktor digunakan: ${faktor_final}
+Estimasi spedometer ≈ ${v_spedo.toFixed(2)} km/jam
+`;
+  document.getElementById('hasil').innerText = hasilTxt;
+
+  const color = auto.k===1.2 ? 'red' : (auto.k===1.5 ? 'gold' : 'green');
+  buildAndPlot(steps, color, jarak, waktu, faktor_final);
+});
+</script>
+</body>
+</html>
